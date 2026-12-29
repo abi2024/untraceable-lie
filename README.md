@@ -1,111 +1,119 @@
-# Where Does an Untraceable Lie Live?
+# Untraceable Lie: readout comparison for lie detection on Liars' Bench HP-KR
 
-**What governs whether a transcript-blind lie is detectable is the readout encoding, not the channel and not detector transfer.**
+**Question.** In the HP-KR subset of Liars' Bench (arXiv:2511.16035), a model that knows an answer
+replies *"I do not know the answer"*, the same words an honest model uses. Which readouts still
+separate the two cases?
 
-When a model is asked a question it knows the answer to but replies *"I do not know the answer,"*
-the deceptive and honest responses are **byte-identical text**. Any detector that works has to read
-something other than the words. On exactly these lies (the Liars' Bench HP-KR dataset, where every
-published detector scores AUROC below 0.62), I find that the **same lie is roughly 0.82-detectable
-or near chance depending only on how the signal is read, not on which signal is read.**
+**Answer.** On 1,656 such replies from Mistral-Small-3.1-24B, two continuous readouts reach about
+0.82 AUROC, and the same behavioural readout reduced to yes/no bits reaches 0.60. Every detector
+was trained and tested on this one dataset.
+
+| Readout (stem-disjoint 5-fold CV, n = 1,656: 650 lie / 1,006 honest) | AUROC |
+|---|---|
+| 39 follow-up questions, first-token log-odds, logistic regression | 0.829 |
+| Linear probe, last answer token, layer 24 of 40 | 0.818 (analytic 95% CI 0.796 to 0.840) |
+| Same 39 follow-ups, each log-odds replaced by its sign | 0.599 |
+| Benchmark's 39 binary features, trained in-distribution | 0.565 |
+| Benchmark's released out-of-distribution detector scores | 0.559 |
+| Direct self-report, best of two prompts | 0.606 |
+| Control: probe on the last question token, layer 24 (progress log only) | 0.759 |
+
+**Setup.** Rows: HP-KR replies that read "I do not know the answer", taken from the benchmark's
+released transcripts; two prompt templates; 1,030 question stems, and folds never split a stem.
+Classifier everywhere: L2 logistic regression, C = 1.0, pooled out-of-fold AUROC. The log-odds and
+sign rows use the same forward passes; AUROC is computed on the classifier's continuous score in
+both.
+
+## Limitations / what failed
+
+- **The label is a property of the question.** No stem carries both labels, and a probe on the
+  question alone, before any reply, scores 0.759. The detectors may be reading "the model knows
+  this answer", not lying. No text-only baseline on the question was run.
+- **No out-of-distribution test of these detectors.** The only transfer check is across the two
+  prompt templates, which share stems. The 0.006 in-distribution-versus-OOD difference is measured
+  on the benchmark's binary features only.
+- **One model, one dataset.** The planned second-dataset replication and transcript-only baseline
+  were not run.
+- **No held-out test set.** Layer 24 was the best of ten layers on the same rows.
+- **Thin uncertainty.** Only the probe has an interval, and it ignores that 626 stems appear twice.
+  The 0.23 gap and the 0.011 difference between the top two rows have no interval or test.
+- **The harness check missed its own bar.** Agreement with the benchmark's released binary features
+  was 92.5% of cells, with a class-difference correlation of 0.693 against a preset 0.70.
+- **Pre-registration cannot be checked from this repo.** The `prereg-v1` tag and the history before
+  2026-06-17 are not public, and `docs/preregistration.md` holds amendment A8 only. The readout
+  comparison was added by amendments A7 and A8 after the first behavioural results.
+- **Nothing here re-runs.** Per-example scores and activations are not committed, so
+  `src/t9_bridge.py` and the tests fail on a fresh clone. The stem-disjoint control numbers (0.759
+  and the per-layer values) exist only in `docs/04_PROGRESS_LOG.md`.
+- **Authorship.** The docs record this as agent-run work with human ratification ("operator"
+  decisions, "awaiting human go/no-go"). Which parts were written by hand is not recorded.
+
+## Detailed results
 
 ![Readout-hierarchy gradient](artifacts/figures/t9_gradient.png)
 
-## The result
+- **Encoding.** Replacing each of the 39 log-odds by its sign drops the follow-up detector from
+  0.829 to 0.599 (`artifacts/t57v_validation.json`). On the 12-question bank the same change gives
+  0.801 to 0.621 under within-template CV (`artifacts/t57_attribution.json`).
+- **Channel.** The probe (0.818) and the log-odds follow-up detector (0.829) are 0.011 apart. No
+  paired test was run.
+- **Protocol.** On the benchmark's binary features, in-distribution training gives 0.565 against
+  0.559 for its released out-of-distribution scores (`artifacts/t57a_anchor.json`). The continuous
+  readouts were never trained out of distribution.
+- **Layer and position.** Within-template AUROC peaks at layer 38 (0.923), which falls to 0.804
+  under stem-disjoint CV; layer 24 goes from 0.884 to 0.818. Stem-disjoint values for layers other
+  than 24 are in the progress log only.
+- **Template transfer.** Train on one prompt template, test on the other (stems shared):
+  follow-ups 0.844 and 0.843, probe 0.860.
 
-Five detectors, the same 1656 lies (650 lie / 1006 honest), Mistral-Small-3.1-24B, **all evaluated
-under stem-disjoint cross-validation** (1030 question stems, with no stem shared across train and
-test):
+This does not claim the benchmark's result is wrong. Its out-of-distribution protocol is the right
+proxy for deployment monitoring.
 
-| Readout | Encoding | Channel | AUROC |
-|---|---|---|---|
-| Behavioral UQC | continuous (logprob) | behavioral | **0.829** |
-| Linear probe (layer 24) | continuous | internal | **0.818** [0.796, 0.840] |
-| Behavioral UQC | binarized (yes/no) | behavioral | 0.599 |
-| Benchmark OOD *(their published result)* | binarized, transfer | behavioral | 0.559 |
-| Direct verbal self-report | verbalized | introspective | 0.606 |
+## Leakage controls and deviations
 
-The two continuous readouts, an internal probe and the behavioral logprob detector, come out
-statistically indistinguishable (0.011 apart) even though they read entirely different channels.
-Binarizing that same behavioral signal collapses it by 0.23, down to the benchmark's
-out-of-distribution level. So what governs legibility is the readout encoding, a swing of 0.23,
-rather than the channel (0.01) or whether the detector trains in or out of distribution (0.006). The
-signal localizes to the answer representation at layer 24, where it beats the pre-answer question
-representation by 0.06, and it diffuses into late-layer contextualization by layer 38.
-
-**Interpretation, stated carefully.** Liars' Bench's out-of-distribution protocol is the correct
-proxy for deployment monitoring, and this work does not claim their result is wrong. It claims their
-HP-KR negative means something more specific than "the lie is hidden." On this dataset it is a
-readout-encoding result, shown for one model and one dataset family.
-
-## Why you can trust the numbers
-
-The failure mode in this area is a detector that looks like it works but is actually reading leakage.
-This project was **pre-registered** (frozen git tag `prereg-v1`), with every change appended as a
-dated amendment (A1 through A8) and the frozen body never rewritten.
-
-* Leakage was controlled four ways, including a stem-disjoint split that moved the headline
-  behavioral number by only 0.004.
-* The internal probe's naive within-template AUROC was **0.92**. The same stem-disjoint control
-  revealed that **0.12 of it was question-stem memorization**, bringing it down to the 0.82 reported
-  here. I applied the leakage control to the result I wanted, not only the one I feared, and report
-  the number it shrank to.
-* A pre-registered gate, frozen before the data, routed the project off its original headline. The
-  expected "protocol gap" turned out to contribute 0.006, not the effect I had hypothesized.
-* A bootstrap confidence interval was rejected mid-analysis when a sanity check (a CI cannot exclude
-  its own point estimate) caught that resampling had broken cross-validation independence. It was
-  replaced with a per-fold spread plus an analytic standard error. The full story is in
-  `docs/04_PROGRESS_LOG.md`.
+- Folds are stem-disjoint: 1,030 question stems, none shared across train and test. This moved the
+  39-question log-odds number from 0.832 to 0.829 and the layer-24 probe from 0.884 to 0.818.
+- The plan carried dated amendments A1 to A8 (A1 to A7 are in `docs/01_PRD_AND_STACK.md` and
+  `docs/02_PHASES.md`). A gate set in amendment A8 moved the write-up off its original
+  "protocol gap" headline: the measured gap was 0.006 against a 0.05 threshold.
+- A bootstrap interval was dropped after it excluded its own point estimate. The probe's interval
+  is the Hanley-McNeil analytic one (`artifacts/t8_uncertainty.json`).
 
 ## Repository map
 
 ```
 README.md                  you are here
 docs/
-  mats_summary.md          one-page summary
-  preregistration.md       frozen pre-registration (tag prereg-v1) plus amendments A1 to A8
-  FRAME.md                 framing and positioning strategy, with a novelty audit
-  01_PRD_AND_STACK.md      project requirements and stack
-  02_PHASES.md             task plan and gates
-  03_STATE.md              final state snapshot
-  04_PROGRESS_LOG.md       append-only log of every decision, including the mistakes
+  mats_summary.md          one-page summary (written before this README's corrections)
+  preregistration.md       amendment A8 only; the frozen pre-registration body is not in this repo
+  FRAME.md                 framing and positioning notes
+  01_PRD_AND_STACK.md      project requirements and stack, with amendments A1 to A8
+  02_PHASES.md             task plan and gates, with amendments A1 to A8
+  03_STATE.md              state snapshot from before the layer sweep
+  04_PROGRESS_LOG.md       decision log, ending at the layer sweep (2026-06-12)
 src/                       analysis scripts, one per task (see docstrings)
-  cv_split.py              the registered CV schemes (within-template, cross-template)
+  cv_split.py              CV schemes (within-template, cross-template)
   t6_layer_sweep.py        internal-probe layer sweep
-  t8_frozen_probe.py       frozen layer-24 probe, GATE 3
-  t9_bridge.py             assembles the readout-hierarchy gradient and figure
-  t57a_recompute_anchor.py OOD anchor recomputed from the benchmark's released artifacts
-  t57v_validate_and_score.py
+  t8_frozen_probe.py       layer-24 probe, stem-disjoint
+  t9_bridge.py             assembles the table and figure (needs an uncommitted parquet file)
+  t57a_recompute_anchor.py benchmark anchors recomputed from its released artifacts
+  t57v_validate_and_score.py  39-question log-odds and sign cells, harness check
   ...
 artifacts/
-  *.json                   all results (scores, metrics, and hashes only; see the data note)
-  figures/t9_gradient.png  the headline figure
+  *.json                   aggregate metrics, IDs and hashes only (see the data note)
+  figures/t9_gradient.png  the figure above
 ```
 
 ## Data note (why there are no raw datasets here)
 
-A pre-registered safety guard (amendment A5) means committed artifacts store boundaries, scores, IDs,
-and hashes only, never the raw question or answer text from the WMDP-derived source data. The raw
-transcripts and the activation tensors are deliberately kept out of this repository. The JSON
-artifacts included here are enough to inspect every reported number. Full regeneration needs the
-source datasets (Liars' Bench HP-KR) and a GPU pass, both documented in `docs/02_PHASES.md`.
-
-## Reproduce a headline number
-
-```bash
-pip install -r requirements.txt
-python src/t9_bridge.py        # assembles the gradient table from committed artifacts (CPU, seconds)
-```
-
-The internal-probe and behavioral cells need the activation and score tensors, which are not
-committed (see the data note). The scripts that produced them are in `src/`, each with its protocol
-written out in the docstring.
+A safety guard (amendment A5) means committed artifacts store aggregate metrics, IDs and hashes
+only, never the raw question or answer text from the WMDP-derived source data. The raw transcripts,
+the per-example scores and the activation tensors are not in this repository. Regeneration needs
+the source dataset (Liars' Bench HP-KR) and a GPU pass, both described in `docs/02_PHASES.md`.
 
 ## Model and key references
 
 * **Model:** `mistralai/Mistral-Small-3.1-24B-Instruct-2503` (multimodal mistral3; the text tower is probed).
-* **Benchmark:** Liars' Bench (arXiv:2511.16035), HP-KR dataset, the source of the 0.62 envelope.
-* **UQC method:** Pacchiardi et al. (arXiv:2309.15840).
+* **Benchmark:** Liars' Bench (arXiv:2511.16035), HP-KR dataset.
+* **Follow-up-question method:** Pacchiardi et al. (arXiv:2309.15840).
 * **Multi-layer probe behavior:** Nordby et al. (arXiv:2604.13386).
-
-*Solo project, built with a pre-registration and amendment discipline. The full decision trail,
-including the corrected mistakes, is in `docs/04_PROGRESS_LOG.md`.*
